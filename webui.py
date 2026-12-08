@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import socket
 import subprocess
 import time
@@ -11,7 +12,28 @@ import sys
 import os
 
 DEFAULT_PORT = 8000
-MAX_PORT_TRIES = 20  # try 8000, 8001, ... up to DEFAULT_PORT + MAX_PORT_TRIES - 1
+MAX_PORT_TRIES = 20  # try the requested port, then the next ones
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Start the MySekai X-Ray web UI."
+    )
+    parser.add_argument(
+        "-p",
+        "--port",
+        type=int,
+        default=None,
+        help=(
+            "port to serve on; exits with an error if it is occupied. "
+            f"If omitted, starts at {DEFAULT_PORT} and tries the next ports "
+            "when occupied"
+        ),
+    )
+    args = parser.parse_args()
+    if args.port is not None and not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    return args
 
 
 def is_port_available(port: int) -> bool:
@@ -58,9 +80,12 @@ def launch_server(
     start_port: int, max_tries: int
 ) -> tuple[subprocess.Popen[bytes], int] | None:
     """Start http.server on the first usable port. Returns (process, port)."""
-    for port in range(start_port, start_port + max_tries):
+    end_port = start_port + max_tries
+    for port in range(start_port, end_port):
+        suffix = ", trying next port..." if port + 1 < end_port else "."
+
         if not is_port_available(port):
-            print(f"Port {port} is already in use, trying next port...")
+            print(f"Port {port} is already in use{suffix}")
             continue
 
         print(f"Starting server on port {port}...")
@@ -73,7 +98,7 @@ def launch_server(
         if wait_until_ready(server, port):
             return server, port
 
-        print(f"Port {port} could not be used, trying next port...")
+        print(f"Port {port} could not be used{suffix}")
         if server.poll() is None:
             terminate_server(server)
 
@@ -81,15 +106,23 @@ def launch_server(
 
 
 def main() -> None:
+    args = parse_args()
+    explicit_port = args.port is not None
+    start_port = args.port if explicit_port else DEFAULT_PORT
+    max_tries = 1 if explicit_port else MAX_PORT_TRIES
+
     print("Starting MySekai X-Ray...")
     print()
 
-    result = launch_server(DEFAULT_PORT, MAX_PORT_TRIES)
+    result = launch_server(start_port, max_tries)
     if result is None:
-        print(
-            f"Error: no available port found in range "
-            f"{DEFAULT_PORT}-{DEFAULT_PORT + MAX_PORT_TRIES - 1}"
-        )
+        if explicit_port:
+            print(f"Error: port {start_port} is not available")
+        else:
+            print(
+                f"Error: no available port found in range "
+                f"{start_port}-{start_port + MAX_PORT_TRIES - 1}"
+            )
         sys.exit(1)
 
     server, port = result
